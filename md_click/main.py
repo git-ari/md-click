@@ -28,8 +28,27 @@ md_base_template = """
 """
 
 
-def recursive_help(cmd, parent=None):
-    ctx = click.core.Context(cmd, info_name=cmd.name, parent=parent)
+def _normalize_default(value):
+    """Normalize default values, replacing Sentinel objects with None."""
+    if value is None:
+        return None
+    if 'Sentinel' in type(value).__name__:
+        return None
+    return value
+
+
+def _get_type_name(param_type):
+    """Get a readable type name instead of object repr."""
+    if param_type is None:
+        return 'STRING'
+    if hasattr(param_type, 'name'):
+        return param_type.name.upper()
+    return type(param_type).__name__.upper()
+
+
+def recursive_help(cmd, parent=None, program_name=None):
+    info_name = program_name if parent is None and program_name else cmd.name
+    ctx = click.core.Context(cmd, info_name=info_name, parent=parent)
 
     yield {"command": cmd, "help": cmd.get_help(ctx), "parent": parent.info_name if parent else '',
            "usage": cmd.get_usage(ctx),
@@ -38,14 +57,14 @@ def recursive_help(cmd, parent=None):
 
     commands = getattr(cmd, 'commands', {})
     for sub in commands.values():
-        for helpdct in recursive_help(sub, ctx):
+        for helpdct in recursive_help(sub, ctx, program_name=None):
             yield helpdct
 
 
-def dump_helper(base_command, docs_dir):
-    """ Dumping help usage files from Click Help files into an md """
+def dump_helper(base_command, docs_dir, program_name=None):
+    """Dumping help usage files from Click Help files into an md."""
     docs_path = pathlib.Path(docs_dir)
-    for helpdct in recursive_help(base_command):
+    for helpdct in recursive_help(base_command, program_name=program_name):
         command = helpdct.get("command")
         helptxt = helpdct.get("help")
         usage = helpdct.get("usage")
@@ -55,9 +74,9 @@ def dump_helper(base_command, docs_dir):
                 "usage": '\n'.join(opt.opts),
                 "prompt": getattr(opt, "prompt", None),
                 "required": getattr(opt, "required", None),
-                "default": getattr(opt, "default", None),
+                "default": _normalize_default(getattr(opt, "default", None)),
                 "help": getattr(opt, "help", None),
-                "type": str(getattr(opt, "type", None))
+                "type": _get_type_name(getattr(opt, "type", None))
             }
             for opt in helpdct.get('params', []) if isinstance(opt, click.core.Option)
         }
@@ -65,8 +84,8 @@ def dump_helper(base_command, docs_dir):
             arg.name: {
                 "usage": '\n'.join(arg.opts),
                 "required": arg.required,
-                "default": arg.default,
-                "type": str(arg.type)
+                "default": _normalize_default(arg.default),
+                "type": _get_type_name(arg.type)
             }
             for arg in helpdct.get('params', []) if isinstance(arg, click.core.Argument)
         }
@@ -118,6 +137,7 @@ def cli():
 @click.option('--baseModule', help='The base command module path to import', required=True)
 @click.option('--baseCommand', help='The base command function to import', required=True)
 @click.option('--docsPath', help='The docs dir path to write the md files', required=True)
+@click.option('--programName', help='The program name to use in docs (defaults to command name)', default=None)
 def dumps(**kwargs):
     """
     # Click-md
@@ -126,6 +146,7 @@ def dumps(**kwargs):
     base_module = kwargs.get('basemodule')
     base_command = kwargs.get('basecommand')
     docs_path = kwargs.get('docspath')
+    program_name = kwargs.get('programname')
 
     click.secho(f'Creating a new documents from {base_module}.{base_command} into {docs_path}',
                 color='green')
@@ -145,7 +166,7 @@ def dumps(**kwargs):
         return
 
     try:
-        dump_helper(command_, docs_dir=docs_path)
+        dump_helper(command_, docs_dir=docs_path, program_name=program_name)
         click.secho(f'Created docs under {docs_path}', color='green')
     except Exception as e:
         click.secho(f'Dumps command failed: {str(e)}', color='red')
